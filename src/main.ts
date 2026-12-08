@@ -6,19 +6,29 @@ import { getQueueToken } from '@nestjs/bull';
 import { AppModule } from './app.module';
 import { RedisIoAdapter } from './gateway/redis-io.adapter';
 import { LoggingInterceptor } from './common/logging.interceptor';
+import { basicAuth } from './common/basic-auth';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
   app.useGlobalInterceptors(new LoggingInterceptor());
 
-  const bullBoardAdapter = new ExpressAdapter();
-  bullBoardAdapter.setBasePath('/queues');
-  createBullBoard({
-    queues: ['cria', 'construccion', 'investigation', 'ataques', 'exploraciones', 'consumo', 'reclutamiento']
-      .map((name) => new BullAdapter(app.get(getQueueToken(name)))),
-    serverAdapter: bullBoardAdapter,
-  });
-  app.use('/queues', bullBoardAdapter.getRouter());
+  // Bull Board permite ver, reintentar y borrar trabajos de todas las colas,
+  // así que solo se monta protegido con Basic Auth (BULL_BOARD_USER y
+  // BULL_BOARD_PASSWORD). Sin esas variables el panel no se publica.
+  const bullBoardUser = process.env.BULL_BOARD_USER;
+  const bullBoardPassword = process.env.BULL_BOARD_PASSWORD;
+  if (bullBoardUser && bullBoardPassword) {
+    const bullBoardAdapter = new ExpressAdapter();
+    bullBoardAdapter.setBasePath('/queues');
+    createBullBoard({
+      queues: ['cria', 'construccion', 'investigation', 'ataques', 'exploraciones', 'consumo', 'reclutamiento']
+        .map((name) => new BullAdapter(app.get(getQueueToken(name)))),
+      serverAdapter: bullBoardAdapter,
+    });
+    app.use('/queues', basicAuth(bullBoardUser, bullBoardPassword, 'Nidoria Bull Board'), bullBoardAdapter.getRouter());
+  } else {
+    console.warn('[Bull Board] BULL_BOARD_USER/BULL_BOARD_PASSWORD no definidas: /queues no se publica.');
+  }
 
   // --- CONFIGURACIÓN DE REDIS PARA WEBSOCKETS ---
   const redisIoAdapter = new RedisIoAdapter(app);
