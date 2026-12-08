@@ -1,3 +1,4 @@
+import { spendResources, costToResources, assertUpdated } from '../common/spend-resources';
 import { InjectQueue } from "@nestjs/bull";
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import { ItemType, ResourceType, InvestigationStatus, ConstructionStatus } from "@prisma/client";
@@ -147,25 +148,17 @@ export class InvestigationService {
         const finishingAt = new Date(Date.now() + duration * 1000);
 
         const result = await this.prisma.$transaction(async (tx) => {
-            for (const [resType, amount] of Object.entries(cost)) {
-                if (resType !== 'time' && resType !== 'ANTS' && (amount as number) > 0) {
-                    const resource = anthill.resources.find(r => r.resource.type === resType);
-                    if (resource) {
-                        await tx.resourceAnthill.update({
-                            where: { anthillId_resourceId: { anthillId: anthill.id, resourceId: resource.resourceId } },
-                            data: { stock: { decrement: amount as number } }
-                        });
-                    }
-                }
-            }
-
-            await tx.anthill.update({
-                where: { id: anthill.id },
-                data: { ants: { decrement: cost.ANTS } }
-            });
+            // Descuento atómico: falla si otra petición ya gastó el stock
+            await spendResources(tx, anthill.id, costToResources(cost, anthill), cost.ANTS);
 
             let ca;
             if (instanceId) {
+                // Solo se mejora si sigue COMPLETED: evita dos mejoras simultáneas
+                const claimed = await tx.investigationAnthill.updateMany({
+                    where: { id: instanceId, status: InvestigationStatus.COMPLETED },
+                    data: { status: InvestigationStatus.INVESTIGATING },
+                });
+                assertUpdated(claimed.count, 'La investigación ya está en proceso');
                 ca = await tx.investigationAnthill.update({
                     where: { id: instanceId },
                     data: {

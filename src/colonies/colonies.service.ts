@@ -145,15 +145,24 @@ export class ColoniesService {
             return false;
         } else {
 
-            await this.prisma.resourceAnthill.update({
-                where: { anthillId_resourceId: { anthillId: anthill.id, resourceId: resource.id } },
-                data: { stock: { decrement: cost } },
+            // Descuento condicional: si otro proceso gastó la comida entre la
+            // lectura y la escritura, no se pone el huevo.
+            const spent = await this.prisma.$transaction(async (tx) => {
+                const { count } = await tx.resourceAnthill.updateMany({
+                    where: { anthillId: anthill.id, resourceId: resource.id, stock: { gte: cost } },
+                    data: { stock: { decrement: cost } },
+                });
+                if (count !== 1) return false;
+                await tx.anthill.update({
+                    where: { id: anthill.id },
+                    data: { eggs: { increment: 1 } },
+                });
+                return true;
             });
-
-            await this.prisma.anthill.update({
-                where: { id: anthill.id },
-                data: { eggs: { increment: 1 } },
-            });
+            if (!spent) {
+                Logger.log('No hay suficiente comida para poner un huevo.');
+                return false;
+            }
         }
 
         return true;

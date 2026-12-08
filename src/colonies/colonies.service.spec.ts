@@ -4,7 +4,9 @@ import { PrismaService } from '../prisma/prisma.service';
 import { ResourcesService } from '../resources/resources.service';
 import { getQueueToken } from '@nestjs/bull';
 
-const mockPrismaService = {
+const mockPrismaService: any = {
+  // Las transacciones interactivas reciben el propio mock como cliente
+  $transaction: jest.fn((fn: (tx: any) => unknown) => fn(mockPrismaService)),
   anthill: {
     create: jest.fn(),
     findFirst: jest.fn(),
@@ -17,6 +19,7 @@ const mockPrismaService = {
     createMany: jest.fn(),
     findFirst: jest.fn(),
     update: jest.fn(),
+    updateMany: jest.fn(),
   },
   world: {
     findFirst: jest.fn(),
@@ -90,11 +93,16 @@ describe('ColoniesService', () => {
       mockPrismaService.anthill.findFirst.mockResolvedValue(anthill);
       mockPrismaService.resource.findFirst.mockResolvedValue(foodResource);
       mockPrismaService.resourceAnthill.findFirst.mockResolvedValue(resourceAnthill);
+      mockPrismaService.resourceAnthill.updateMany.mockResolvedValue({ count: 1 });
 
       const result = await service.addEggToColony(userId);
 
       expect(result).toBe(true);
-      expect(mockPrismaService.resourceAnthill.update).toHaveBeenCalled();
+      expect(mockPrismaService.resourceAnthill.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ stock: { gte: expect.any(Number) } }),
+        }),
+      );
       expect(mockPrismaService.anthill.update).toHaveBeenCalledWith(
         expect.objectContaining({
           data: { eggs: { increment: 1 } },
@@ -115,7 +123,7 @@ describe('ColoniesService', () => {
       const result = await service.addEggToColony(userId);
 
       expect(result).toBe(false);
-      expect(mockPrismaService.resourceAnthill.update).not.toHaveBeenCalled();
+      expect(mockPrismaService.resourceAnthill.updateMany).not.toHaveBeenCalled();
       expect(mockPrismaService.anthill.update).not.toHaveBeenCalled();
     });
   });
