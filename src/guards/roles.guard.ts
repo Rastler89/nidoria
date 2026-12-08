@@ -6,12 +6,18 @@ export class RolesGuard implements CanActivate {
   constructor(private reflector: Reflector) {}
 
   canActivate(context: ExecutionContext): boolean {
-    const roles = this.reflector.get<string[]>('roles', context.getHandler());
-    if (!roles) {
+    // `@Roles` puede ir en el handler o en la clase del controlador; el del
+    // handler tiene prioridad. Antes solo se leía el del handler, así que un
+    // `@Roles('admin')` puesto en la clase no restringía nada.
+    const roles = this.reflector.getAllAndOverride<string[]>('roles', [
+      context.getHandler(),
+      context.getClass(),
+    ]);
+    if (!roles || roles.length === 0) {
       return true;
     }
     const request = context.switchToHttp().getRequest();
     const user = request.user;
-    return user && roles.includes(user.role);
+    return Boolean(user && roles.includes(user.role));
   }
 }

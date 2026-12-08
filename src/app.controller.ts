@@ -6,6 +6,7 @@ import {
   UseGuards,
   Param,
   ConflictException,
+  HttpCode,
 } from '@nestjs/common';
 import { AppService } from './app.service';
 import { LocalAuthGuard } from './guards/local-auth.guard';
@@ -73,6 +74,22 @@ export class AppController {
   async refresh(@Request() req) {
     const refreshToken = req.body.refresh_token;
     return this.authService.refreshAccessToken(refreshToken);
+  }
+
+  // Recuperación de contraseña
+  @Post('auth/forgot-password')
+  @HttpCode(200)
+  async forgotPassword(@Request() req) {
+    return this.authService.requestPasswordReset(
+      req.body?.email,
+      urlHintsFromRequest(req),
+    );
+  }
+
+  @Post('auth/reset-password')
+  @HttpCode(200)
+  async resetPassword(@Request() req) {
+    return this.authService.resetPassword(req.body?.token, req.body?.password);
   }
 
   @UseGuards(LocalAuthGuard)

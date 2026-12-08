@@ -10,8 +10,8 @@ export class AdminService {
      * This is a HIGHly DESTRUCTIVE operation.
      */
     async wipeAndRebuildDb(): Promise<string> {
-        // AdminGuard es todavía un placeholder (deja pasar todo), así que el
-        // borrado queda apagado salvo que se habilite explícitamente.
+        // Aunque la ruta exige rol admin, el borrado queda apagado salvo que
+        // se habilite explícitamente en el entorno.
         if (process.env.ADMIN_ALLOW_DB_RESET !== 'true') {
             throw new ForbiddenException(
                 'El borrado de la base de datos está deshabilitado. Define ADMIN_ALLOW_DB_RESET=true para permitirlo.',

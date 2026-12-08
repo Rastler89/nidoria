@@ -1,3 +1,4 @@
+import { spendResources, costToResources } from '../common/spend-resources';
 import { InjectQueue } from "@nestjs/bull";
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import { ItemType, ResourceType, ConstructionStatus, InvestigationStatus } from "@prisma/client";
@@ -122,26 +123,9 @@ export class ArmyService {
 
         // Iniciar transacción
         await this.prisma.$transaction(async (tx) => {
-            // 1. Deducir recursos
-            for (const [resType, amount] of Object.entries(totalCost)) {
-                if (resType !== 'time' && resType !== 'ANTS' && (amount as number) > 0) {
-                    const resource = await tx.resource.findFirst({ where: { type: resType as ResourceType } });
-                    if (resource) {
-                        await tx.resourceAnthill.update({
-                            where: { anthillId_resourceId: { anthillId: anthill.id, resourceId: resource.id } },
-                            data: { stock: { decrement: amount as number } }
-                        });
-                    }
-                }
-            }
-
-            // 2. Consumir hormigas normales
-            if (totalCost.ANTS > 0) {
-                await tx.anthill.update({
-                    where: { id: anthill.id },
-                    data: { ants: { decrement: totalCost.ANTS } }
-                });
-            }
+            // 1 y 2. Deducir recursos y hormigas normales (atómico: falla si
+            // otra petición ya gastó el stock)
+            await spendResources(tx, anthill.id, costToResources(totalCost, anthill), totalCost.ANTS);
         });
 
         // 3. Añadir a la cola de Bull

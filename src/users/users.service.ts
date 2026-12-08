@@ -116,4 +116,36 @@ export class UsersService {
             }).catch(() => {}); // Ignore duplicate
         }
     }
-}        
+
+    async setPasswordResetToken(id: number, tokenHash: string, expires: Date) {
+        return this.prismaService.user.update({
+            where: { id },
+            data: { passwordResetToken: tokenHash, passwordResetExpires: expires },
+        });
+    }
+
+    async findByPasswordResetToken(tokenHash: string): Promise<User | null> {
+        return this.prismaService.user.findUnique({
+            where: { passwordResetToken: tokenHash },
+        });
+    }
+
+    /**
+     * Cambia la contraseña y consume el token. La condición sobre el token
+     * hace que un mismo enlace solo pueda usarse una vez aunque llegue dos
+     * veces a la vez. También invalida el refresh token: las sesiones
+     * abiertas tendrán que volver a iniciar sesión.
+     */
+    async resetPassword(id: number, tokenHash: string, hashedPassword: string): Promise<boolean> {
+        const { count } = await this.prismaService.user.updateMany({
+            where: { id, passwordResetToken: tokenHash },
+            data: {
+                password: hashedPassword,
+                passwordResetToken: null,
+                passwordResetExpires: null,
+                refresh_token: null,
+            },
+        });
+        return count === 1;
+    }
+}

@@ -1,3 +1,4 @@
+import { spendResources, costToResources, assertUpdated } from '../common/spend-resources';
 import { InjectQueue } from "@nestjs/bull";
 import { BadRequestException, Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { ConstructionStatus, ItemType, ResourceType } from "@prisma/client";
@@ -175,28 +176,19 @@ export class ConstructionService {
 
         // Iniciar transacción
         const result = await this.prisma.$transaction(async (tx) => {
-            // 1. Deducir recursos
-            for (const [resType, amount] of Object.entries(cost)) {
-                if (resType !== 'time' && resType !== 'ANTS' && (amount as number) > 0) {
-                    const resource = anthill.resources.find(r => r.resource.type === resType);
-                    if (resource) {
-                        await tx.resourceAnthill.update({
-                            where: { anthillId_resourceId: { anthillId: anthill.id, resourceId: resource.resourceId } },
-                            data: { stock: { decrement: amount as number } }
-                        });
-                    }
-                }
-            }
-
-            // 2. Consumir hormigas civiles para la construcción
-            await tx.anthill.update({
-                where: { id: anthill.id },
-                data: { ants: { decrement: cost.ANTS } }
-            });
+            // 1 y 2. Deducir recursos y hormigas civiles (atómico: falla si
+            // otra petición ya gastó el stock)
+            await spendResources(tx, anthill.id, costToResources(cost, anthill), cost.ANTS);
 
             // 3. Crear o actualizar registro de construcción
             let ca;
             if (instanceId) {
+                // Solo se mejora si sigue COMPLETED: evita dos mejoras simultáneas
+                const claimed = await tx.constructionAnthill.updateMany({
+                    where: { id: instanceId, status: ConstructionStatus.COMPLETED },
+                    data: { status: ConstructionStatus.BUILDING },
+                });
+                assertUpdated(claimed.count, 'La construcción ya está en proceso');
                 ca = await tx.constructionAnthill.update({
                     where: { id: instanceId },
                     data: {
