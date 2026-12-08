@@ -1,9 +1,12 @@
 import { Controller, Post, Body, UseGuards, HttpStatus, HttpException, Param } from '@nestjs/common';
 import { AdminService } from './admin.service';
-import { AdminGuard } from '../guards/admin.guard'; // Placeholder guard
+import { JwtAuthGuard } from '../guards/jwt-auth.guard';
+import { RolesGuard } from '../guards/roles.guard';
+import { Roles } from '../guards/roles.decorator';
 
-// Replace AdminGuard with appropriate AuthGuard + Role checking logic
-@UseGuards(AdminGuard) 
+// Solo administradores autenticados: JWT válido y rol 'admin'.
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles('admin')
 @Controller('admin')
 export class AdminController {
     constructor(private readonly adminService: AdminService) {}
