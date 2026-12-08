@@ -73,4 +73,17 @@ export class MailerService {
             throw new Error(`Error de SMTP: ${error.message}`);
         }
     }
+
+    async passwordResetMail(to: string, resetLink: string) {
+        const templatePath = path.join(__dirname, 'templates', 'password-reset.html');
+        let htmlContent: string;
+        try {
+            htmlContent = await fs.readFile(templatePath, 'utf8');
+        } catch {
+            const fallbackPath = path.join(process.cwd(), 'dist', 'mail', 'templates', 'password-reset.html');
+            htmlContent = await fs.readFile(fallbackPath, 'utf8');
+        }
+        htmlContent = htmlContent.replace(/{{reset_link}}/g, resetLink);
+        return this.sendMail(to, '🐜 Restablece tu contraseña de Nidoria', htmlContent);
+    }
 }

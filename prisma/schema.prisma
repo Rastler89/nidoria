@@ -27,6 +27,8 @@ model User {
   role          String      @default("user")
   isActive      Boolean      @default(false)
   onboardingDone Boolean    @default(false) @map("onboarding_done")
+  passwordResetToken   String?   @unique @map("password_reset_token")
+  passwordResetExpires DateTime? @map("password_reset_expires")
   anthills      Anthill[]
   titles        UserTitle[]
   reports       Report[]

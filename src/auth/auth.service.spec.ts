@@ -5,8 +5,9 @@ import { JwtService } from '@nestjs/jwt';
 import { ColoniesService } from '../colonies/colonies.service';
 import { MailerService } from '../mail/mailer.service';
 import { ConfigService } from '../config.service';
+import { RateLimitService } from '../common/rate-limit.service';
 import * as bcrypt from 'bcryptjs';
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, HttpException } from '@nestjs/common';
 import { User } from '@prisma/client';
 
 jest.mock('bcryptjs');
@@ -20,6 +21,22 @@ const mockUsersService = {
   count: jest.fn(),
   ensureTitleExists: jest.fn(),
   assignTitle: jest.fn(),
+  setPasswordResetToken: jest.fn(),
+  findByPasswordResetToken: jest.fn(),
+  resetPassword: jest.fn(),
+};
+
+// Límite en memoria con la misma interfaz que el servicio de Redis
+const counters = new Map<string, number>();
+const mockRateLimit = {
+  blockedFor: jest.fn(async (key: string, limit: number) => ((counters.get(key) ?? 0) >= limit ? 600 : 0)),
+  hit: jest.fn(async (key: string) => {
+    counters.set(key, (counters.get(key) ?? 0) + 1);
+    return counters.get(key);
+  }),
+  reset: jest.fn(async (key: string) => {
+    counters.delete(key);
+  }),
 };
 
 const mockJwtService = {
@@ -33,6 +50,7 @@ const mockColoniesService = {
 
 const mockMailerService = {
   validationMail: jest.fn(),
+  passwordResetMail: jest.fn(),
 };
 
 // AuthService usa appUrl para armar el link de verificación de email
@@ -52,6 +70,7 @@ describe('AuthService', () => {
         { provide: ColoniesService, useValue: mockColoniesService },
         { provide: MailerService, useValue: mockMailerService },
         { provide: ConfigService, useValue: mockConfigService },
+        { provide: RateLimitService, useValue: mockRateLimit },
       ],
     }).compile();
 
@@ -60,6 +79,7 @@ describe('AuthService', () => {
 
   afterEach(() => {
     jest.clearAllMocks();
+    counters.clear();
   });
 
   it('should be defined', () => {
@@ -88,6 +108,8 @@ describe('AuthService', () => {
         role: 'USER',
         isActive: true,
         onboardingDone: false,
+        passwordResetToken: null,
+        passwordResetExpires: null,
       };
 
       mockUsersService.findByUsernameOrEmail.mockResolvedValue(null);
@@ -141,6 +163,8 @@ describe('AuthService', () => {
         role: 'USER',
         isActive: true,
         onboardingDone: false,
+        passwordResetToken: null,
+        passwordResetExpires: null,
       };
 
       mockUsersService.findByUsernameOrEmail.mockResolvedValue(existingUser);
@@ -186,6 +210,8 @@ describe('AuthService', () => {
         role: 'USER',
         isActive: true,
         onboardingDone: false,
+        passwordResetToken: null,
+        passwordResetExpires: null,
       };
 
       mockUsersService.findByUsernameOrEmail.mockResolvedValue(null);
@@ -226,6 +252,8 @@ describe('AuthService', () => {
         role: 'USER',
         isActive: true,
         onboardingDone: false,
+        passwordResetToken: null,
+        passwordResetExpires: null,
       };
 
       mockUsersService.findByUsernameOrEmail.mockResolvedValue(null);
@@ -302,6 +330,102 @@ describe('AuthService', () => {
 
       const result = await service.validateUser('test', 'wrongpassword');
       expect(result).toBeNull();
+    });
+  });
+
+  describe('límite de intentos de login', () => {
+    it('bloquea la cuenta tras 5 fallos y no llega a comprobar la contraseña', async () => {
+      const user = { id: 1, username: 'test', email: 't@t.com', password: 'hash', verified: new Date(), isActive: true };
+      mockUsersService.findByUsernameOrEmail.mockResolvedValue(user);
+      (bcrypt.compare as jest.Mock).mockResolvedValue(false);
+
+      for (let i = 0; i < 5; i++) {
+        await expect(service.validateUser('Test', 'mal')).resolves.toBeNull();
+      }
+      (bcrypt.compare as jest.Mock).mockClear();
+
+      const blocked = service.validateUser('test', 'buena');
+      await expect(blocked).rejects.toBeInstanceOf(HttpException);
+      await expect(service.validateUser('test', 'buena')).rejects.toMatchObject({ status: 429 });
+      expect(bcrypt.compare).not.toHaveBeenCalled();
+    });
+
+    it('cuenta también los intentos contra cuentas que no existen', async () => {
+      mockUsersService.findByUsernameOrEmail.mockResolvedValue(null);
+      await service.validateUser('nadie', 'x');
+      expect(mockRateLimit.hit).toHaveBeenCalledWith('ratelimit:login:nadie', expect.any(Number));
+    });
+
+    it('reinicia el contador tras un login correcto', async () => {
+      const user = { id: 1, username: 'test', password: 'hash', verified: new Date(), isActive: true };
+      mockUsersService.findByUsernameOrEmail.mockResolvedValue(user);
+      (bcrypt.compare as jest.Mock).mockResolvedValue(true);
+      await service.validateUser('test', 'buena');
+      expect(mockRateLimit.reset).toHaveBeenCalledWith('ratelimit:login:test');
+    });
+  });
+
+  describe('recuperación de contraseña', () => {
+    const user = { id: 3, username: 'ana', email: 'ana@example.com', password: 'hash', verified: new Date(), isActive: true };
+
+    it('envía un enlace con un token y guarda solo su hash', async () => {
+      const previousEnv = process.env.NODE_ENV;
+      process.env.NODE_ENV = 'test';
+      mockUsersService.findByUsernameOrEmail.mockResolvedValue(user);
+
+      const result = await service.requestPasswordReset('ana@example.com');
+
+      expect(result.message).toContain('Si el correo corresponde');
+      const [, link] = mockMailerService.passwordResetMail.mock.calls[0];
+      const token = link.split('/reset-password/')[1];
+      expect(token).toMatch(/^[a-f0-9]{64}$/);
+      const [id, storedHash, expires] = mockUsersService.setPasswordResetToken.mock.calls[0];
+      expect(id).toBe(3);
+      expect(storedHash).not.toBe(token);
+      expect(expires.getTime()).toBeGreaterThan(Date.now());
+      process.env.NODE_ENV = previousEnv;
+    });
+
+    it('responde igual si el correo no existe y no envía nada', async () => {
+      mockUsersService.findByUsernameOrEmail.mockResolvedValue(null);
+      const result = await service.requestPasswordReset('nadie@example.com');
+      expect(result.message).toContain('Si el correo corresponde');
+      expect(mockMailerService.passwordResetMail).not.toHaveBeenCalled();
+      expect(mockUsersService.setPasswordResetToken).not.toHaveBeenCalled();
+    });
+
+    it('limita los correos de recuperación a 3 por hora', async () => {
+      mockUsersService.findByUsernameOrEmail.mockResolvedValue(null);
+      for (let i = 0; i < 3; i++) await service.requestPasswordReset('ana@example.com');
+      await expect(service.requestPasswordReset('ANA@example.com')).rejects.toMatchObject({ status: 429 });
+    });
+
+    it('cambia la contraseña con un token válido y desbloquea el login', async () => {
+      mockUsersService.findByPasswordResetToken.mockResolvedValue({ ...user, passwordResetExpires: new Date(Date.now() + 60000) });
+      mockUsersService.resetPassword.mockResolvedValue(true);
+      (bcrypt.hash as jest.Mock).mockResolvedValue('nuevoHash');
+
+      const result = await service.resetPassword('a'.repeat(64), 'nuevaClave');
+
+      expect(result.message).toContain('Contraseña actualizada');
+      expect(mockUsersService.resetPassword).toHaveBeenCalledWith(3, expect.any(String), 'nuevoHash');
+      expect(mockRateLimit.reset).toHaveBeenCalledWith('ratelimit:login:ana@example.com');
+    });
+
+    it('rechaza un token caducado', async () => {
+      mockUsersService.findByPasswordResetToken.mockResolvedValue({ ...user, passwordResetExpires: new Date(Date.now() - 1000) });
+      await expect(service.resetPassword('a'.repeat(64), 'nuevaClave')).rejects.toBeInstanceOf(BadRequestException);
+      expect(mockUsersService.resetPassword).not.toHaveBeenCalled();
+    });
+
+    it('rechaza un token desconocido o ya usado', async () => {
+      mockUsersService.findByPasswordResetToken.mockResolvedValue(null);
+      await expect(service.resetPassword('b'.repeat(64), 'nuevaClave')).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('rechaza contraseñas demasiado cortas', async () => {
+      await expect(service.resetPassword('a'.repeat(64), '123')).rejects.toBeInstanceOf(BadRequestException);
+      expect(mockUsersService.findByPasswordResetToken).not.toHaveBeenCalled();
     });
   });
 
