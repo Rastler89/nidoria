@@ -8,6 +8,7 @@ import { ExpeditionService } from './expedition/expedition.services';
 import { ConstructionService } from './construction/construction.service';
 import { InvestigationService } from './investigation/investigation.service';
 import { ArmyService } from './army/army.service';
+import { UsersService } from './users/users.service';
 import { LocalAuthGuard } from './guards/local-auth.guard';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { CanActivate } from '@nestjs/common';
@@ -29,6 +30,7 @@ describe('AppController', () => {
   const mockInvestigationService = { getUserInvestigations: jest.fn(), getAvailableInvestigations: jest.fn(), startInvestigation: jest.fn() };
   const mockArmyService = { getArmyStatus: jest.fn(), recruit: jest.fn() };
   const mockHelpService = { getHelp: jest.fn() };
+  const mockUsersService = { setOnboardingDone: jest.fn() };
   const mockAuthGuard: CanActivate = { canActivate: jest.fn(() => true) };
 
   beforeEach(async () => {
@@ -44,6 +46,7 @@ describe('AppController', () => {
         { provide: InvestigationService, useValue: mockInvestigationService },
         { provide: ArmyService, useValue: mockArmyService },
         { provide: HelpService, useValue: mockHelpService },
+        { provide: UsersService, useValue: mockUsersService },
       ],
     })
     .overrideGuard(LocalAuthGuard).useValue(mockAuthGuard)

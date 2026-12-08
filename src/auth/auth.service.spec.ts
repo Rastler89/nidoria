@@ -87,6 +87,7 @@ describe('AuthService', () => {
         lastLogin: new Date(),
         role: 'USER',
         isActive: true,
+        onboardingDone: false,
       };
 
       mockUsersService.findByUsernameOrEmail.mockResolvedValue(null);
@@ -139,6 +140,7 @@ describe('AuthService', () => {
         lastLogin: new Date(),
         role: 'USER',
         isActive: true,
+        onboardingDone: false,
       };
 
       mockUsersService.findByUsernameOrEmail.mockResolvedValue(existingUser);
@@ -183,6 +185,7 @@ describe('AuthService', () => {
         lastLogin: new Date(),
         role: 'USER',
         isActive: true,
+        onboardingDone: false,
       };
 
       mockUsersService.findByUsernameOrEmail.mockResolvedValue(null);
@@ -222,6 +225,7 @@ describe('AuthService', () => {
         lastLogin: new Date(),
         role: 'USER',
         isActive: true,
+        onboardingDone: false,
       };
 
       mockUsersService.findByUsernameOrEmail.mockResolvedValue(null);
